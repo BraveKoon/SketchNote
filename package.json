@@ -1,0 +1,87 @@
+{
+  "name": "sketchnote",
+  "productName": "SketchNote",
+  "version": "0.1.0",
+  "description": "SketchNote — 손글씨 필기 앱 (Sketch 시리즈)",
+  "private": true,
+  "type": "module",
+  "main": "electron/main.cjs",
+  "author": "BraveKoon",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "pack:tool": "node scripts/pack-sketchtool.mjs",
+    "cap:sync": "npm run build && cap sync ios",
+    "desktop": "npm run build && electron .",
+    "dist:win": "npm run build && electron-builder --win --publish never",
+    "dist:mac": "npm run build && electron-builder --mac --publish never"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.3.8",
+    "@capacitor/core": "^8.3.8",
+    "@capacitor/filesystem": "^8.1.6",
+    "@capacitor/ios": "^8.3.8",
+    "@capacitor/share": "^8.0.3",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  },
+  "homepage": "https://github.com/BraveKoon/SketchNote",
+  "build": {
+    "appId": "com.notdobe.note",
+    "productName": "SketchNote",
+    "copyright": "Copyright © BraveKoon",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "SketchNote-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "shortcutName": "SketchNote"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "pkg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "public.app-category.productivity",
+      "identity": null,
+      "artifactName": "SketchNote-${version}.${ext}"
+    },
+    "pkg": {
+      "installLocation": "/Applications",
+      "isRelocatable": false
+    }
+  }
+}

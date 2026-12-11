@@ -1,0 +1,15 @@
+node_modules/
+dist/
+dist-tool/
+release/
+*.log
+.DS_Store
+ios/App/App/public
+ios/App/App/capacitor.config.json
+ios/App/App/config.xml
+ios/App/Pods
+ios/App/build
+ios/App/output
+ios/DerivedData
+ios/capacitor-cordova-ios-plugins
+xcuserdata

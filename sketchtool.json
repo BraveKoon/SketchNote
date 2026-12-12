@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "sketchnote",
+  "name": "SketchNote",
+  "series": "Sketch",
+  "description": "손글씨 필기 노트 — 펜·형광펜·올가미·도형 자동 맞춤·사진·PDF 내보내기",
+  "entry": "index.html",
+  "icon": "icon.png",
+  "theme": { "background": "#F5F0E6", "surface": "#FFFFFF", "accent": "#D97757" },
+  "embed": {
+    "mode": "iframe",
+    "sandbox": "allow-scripts allow-same-origin allow-downloads allow-modals",
+    "minWidth": 360,
+    "note": "Fully static, relative asset paths, no network access. Mount by serving this folder and pointing an iframe at entry."
+  },
+  "storage": { "indexedDB": "sketchnote", "localStorage": ["sketchnote.settings.v1"] },
+  "bundleIds": { "ios": "com.notdobe.note", "desktop": "com.notdobe.note" },
+  "platforms": ["ios", "windows", "macos", "web"],
+  "repository": "https://github.com/BraveKoon/SketchNote"
+}

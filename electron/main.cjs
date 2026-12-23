@@ -17,7 +17,7 @@ function createWindow() {
     height: 860,
     minWidth: 720,
     minHeight: 520,
-    backgroundColor: '#F5F0E6',
+    backgroundColor: '#F4F1EA',
     title: 'SketchNote',
     autoHideMenuBar: true,
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },

@@ -2,8 +2,6 @@
 export interface LastPage { id: string; index: number }
 
 const KEY = 'sketchnote.lastpage.v1';
-const RECENT_DAYS = 14;
-const RECENT_MAX = 12;
 
 function read(): Record<string, LastPage> {
   try {
@@ -35,11 +33,4 @@ export function resumeIndex(noteId: string, pages: { id: string }[]): number {
   const last = read()[noteId];
   const at = last ? pages.findIndex((p) => p.id === last.id) : -1;
   return at >= 0 ? at : lastPageIndex(noteId, pages.length);
-}
-
-/** Notes edited lately, newest first; if nothing is that fresh, the one edited last. */
-export function recentNotes<T extends { updatedAt: number }>(metas: T[], now = Date.now()): T[] {
-  const sorted = [...metas].sort((a, b) => b.updatedAt - a.updatedAt);
-  const fresh = sorted.filter((m) => now - m.updatedAt < RECENT_DAYS * 864e5).slice(0, RECENT_MAX);
-  return fresh.length ? fresh : sorted.slice(0, 1);
 }

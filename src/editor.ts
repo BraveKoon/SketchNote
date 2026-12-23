@@ -13,7 +13,7 @@ export interface EditorHost {
   state(): void;   // toolbar-relevant state changed
 }
 
-const SURFACE = '#EFEBE2';
+const SURFACE = '#EAE4D6';
 const ACCENT = '#D97757';
 const MIN_SCALE = 0.15, MAX_SCALE = 8;
 

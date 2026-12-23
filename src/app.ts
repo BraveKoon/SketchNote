@@ -1,18 +1,18 @@
-import { COVER_COLORS, PAGE_W, newNotebook, newPage, uid, type Notebook, type ShapeKind, type Template } from './model';
+import { newNotebook, newPage, uid, type Notebook, type ShapeKind } from './model';
 import { Editor, DEFAULT_STYLES, type Tool } from './editor';
-import { deleteNotebook, listMeta, loadNotebook, requestPersistence, saveNotebook, type NotebookMeta } from './store';
+import { deleteNotebook, loadNotebook, requestPersistence, saveNotebook, type NotebookMeta } from './store';
 import { loadSettings, saveSettings, type FingerMode, type Settings } from './settings';
-import { formatAgo, formatDate, setLang, t, type Dict } from './i18n';
+import { setLang, t, type Dict } from './i18n';
 import { buildPdf, notebookFromJson, notebookToJson, pageToSvg, safeFileName } from './export';
-import { drawTemplate, ensureImages, imagesReady, renderPageToCanvas } from './render';
+import { ensureImages, imagesReady, photoPage, renderPageToCanvas } from './render';
 import { detectImport, parsePageRange, titleFromFile } from './filetype';
 import { HwpEngineError, HwpPasswordError, openHwp, renderHwpPage, type HwpDocument } from './hwp';
-import { forgetPage, lastPageIndex, recentNotes, rememberPage, resumeIndex } from './recent';
+import { forgetPage, rememberPage, resumeIndex } from './recent';
+import { TEMPLATES, createHome, type ExportResult } from './home';
+import type { ExportKind } from './tools';
 import { isNative, pickFile, readImage, saveFile } from './platform';
 import { closeMenus, confirmDialog, h, icons, menu, modal, promptDialog, toast, type MenuItem } from './ui/dom';
 
-
-const TEMPLATES: Template[] = ['lined', 'blank', 'grid', 'dot', 'cornell'];
 const PALETTE = ['#1f1b16', '#6B7280', '#B91C1C', '#D97757', '#F59E0B', '#FACC15', '#65A30D', '#0F766E', '#2563EB', '#7C3AED', '#DB2777', '#8B5E3C'];
 const TOOLS: { id: Tool | 'image'; icon: string; label: keyof Dict }[] = [
   { id: 'pen', icon: icons.pen, label: 'tool_pen' },
@@ -41,7 +41,6 @@ export function mountSketchNote(host: HTMLElement): void {
 
   let editor: Editor | null = null;
   let openId: string | null = null;
-  let query = '';
   let saveTimer = 0;
   let dirty = false; // unsaved edits; just looking at a note must not move it to the top of the recent list
   let saving: Promise<void> = Promise.resolve();
@@ -52,78 +51,24 @@ export function mountSketchNote(host: HTMLElement): void {
   const libScreen = h('section', { class: 'sn-screen', 'aria-label': 'Library' });
   app.append(libScreen);
 
-  async function renderLibrary(): Promise<void> {
-    const metas = await listMeta();
-    const q = query.trim().toLowerCase();
-    const shown = q ? metas.filter((m) => m.title.toLowerCase().includes(q)) : metas;
-
-    const search = h('input', { type: 'search', placeholder: t('search'), value: query, 'aria-label': t('search'), on: {
-      input: (e) => { query = (e.target as HTMLInputElement).value; void renderGrid(); },
-    } });
-    const head = h('header', { class: 'sn-lib-head' },
-      h('div', { class: 'sn-brand' }, h('span', { html: icons.logo }), h('div', {}, h('h1', {}, t('appName')), h('p', {}, t('tagline')))),
-      h('button', { class: 'sn-icon-btn', type: 'button', 'aria-label': t('settings'), title: t('settings'), html: icons.gear, on: { click: openSettings } }));
-    const tools = h('div', { class: 'sn-lib-tools' },
-      h('label', { class: 'sn-search' }, h('span', { html: icons.search }), search),
-      h('button', { class: 'sn-btn ghost', type: 'button', title: t('importHint'), on: { click: () => void importNote() } }, h('span', { html: icons.upload }), t('import')),
-      h('button', { class: 'sn-btn primary', type: 'button', on: { click: openNewNote } }, h('span', { html: icons.plus }), t('newNote')));
-    const recent = h('div', { class: 'sn-recent-wrap' });
-    const allTitle = h('h2', { class: 'sn-section' }, t('allNotes'));
-    const grid = h('div', { class: 'sn-grid', role: 'list' });
-    const at = libScreen.querySelector('.sn-lib-scroll')?.scrollTop ?? 0;
-    const scroll = h('div', { class: 'sn-lib-scroll' }, recent, allTitle, grid);
-    libScreen.replaceChildren(head, tools, scroll);
-
-    function renderRecent() {
-      const show = !query.trim() && metas.length > 0;
-      recent.hidden = allTitle.hidden = !show;
-      if (!show) return;
-      recent.replaceChildren(
-        h('h2', { class: 'sn-section' }, t('continueTitle')),
-        h('div', { class: 'sn-recent', role: 'list' }, recentNotes(metas).map(recentCard)));
-    }
-
-    async function renderGrid() {
-      renderRecent();
-      const list = (await listMeta()).filter((m) => !query.trim() || m.title.toLowerCase().includes(query.trim().toLowerCase()));
-      grid.replaceChildren(...(list.length ? list.map(card) : [empty(metas.length === 0)]));
-    }
-    renderRecent();
-    grid.replaceChildren(...(shown.length ? shown.map(card) : [empty(metas.length === 0)]));
-    scroll.scrollTop = at;
-  }
-
-  function recentCard(m: NotebookMeta): HTMLElement {
-    const where = `${t('pageAt', { n: lastPageIndex(m.id, m.pageCount) + 1, m: m.pageCount })} · ${formatAgo(m.updatedAt)}`;
-    return h('div', { class: 'sn-recent-item', role: 'listitem' },
-      h('button', { class: 'sn-recent-card', type: 'button', 'aria-label': `${t('continueTitle')}: ${m.title}, ${where}`, on: { click: () => void openNotebook(m.id) } },
-        h('span', { class: 'sn-recent-thumb', style: `--nb:${m.color}` }, m.thumb ? h('img', { src: m.thumb, alt: '', draggable: false }) : null),
-        h('span', { class: 'sn-recent-text' }, h('span', { class: 'ttl' }, m.title), h('span', { class: 'sub' }, where))));
-  }
-
-  function empty(firstRun: boolean): HTMLElement {
-    return h('div', { class: 'sn-empty' },
-      firstRun ? h('div', { class: 'art' }) : null,
-      h('h2', {}, firstRun ? t('emptyTitle') : t('noResults')),
-      firstRun ? h('p', { class: 'muted' }, t('emptyBody')) : null,
-      firstRun ? h('button', { class: 'sn-btn primary', type: 'button', on: { click: openNewNote } }, h('span', { html: icons.plus }), t('newNote')) : null);
-  }
-
-  function card(m: NotebookMeta): HTMLElement {
-    const more = h('button', { class: 'sn-card-more', type: 'button', 'aria-label': t('more'), html: icons.more });
-    more.addEventListener('click', (e) => { e.stopPropagation(); menu(more, noteMenu(m), { above: true }); });
-    const el = h('div', { class: 'sn-card', role: 'listitem' },
-      h('button', { class: 'sn-cover-btn', type: 'button', 'aria-label': `${t('open')}: ${m.title}`, on: { click: () => void openNotebook(m.id) } },
-        h('div', { class: 'sn-cover', style: `--nb:${m.color}` }, m.thumb ? h('img', { src: m.thumb, alt: '', draggable: false }) : null)),
-      h('div', { class: 'sn-card-title' }, m.title),
-      h('div', { class: 'sn-card-sub' }, `${formatDate(m.updatedAt)} · ${m.pageCount} ${t('pages')}`),
-      more);
-    return el;
-  }
+  const home = createHome(libScreen, {
+    openNote: openNotebook,
+    createNote: async (title, template, color) => {
+      const nb = newNotebook(title, template, color);
+      await saveNotebook(nb, makeThumb(nb));
+      await openNotebook(nb.id);
+    },
+    importWith: importFile,
+    exportNote: async (id, kind, page) => { const nb = await loadNotebook(id); return nb ? makeExport(nb, kind, page) : null; },
+    save: async (r) => done(r.name, r.blob),
+    noteMenu,
+    openSettings,
+  });
+  const renderLibrary = () => home.render();
 
   function noteMenu(m: NotebookMeta): MenuItem[] {
     return [
-      { label: t('open'), onClick: () => void openNotebook(m.id) },
+      { label: t('continueTitle'), onClick: () => void openNotebook(m.id) },
       { label: t('rename'), onClick: async () => {
         const name = await promptDialog(t('rename'), m.title, t('ok'));
         const nb = name ? await loadNotebook(m.id) : null;
@@ -136,63 +81,44 @@ export function mountSketchNote(host: HTMLElement): void {
         await saveNotebook(copy, m.thumb);
         void renderLibrary();
       } },
-      { label: t('exportJson'), onClick: async () => { const nb = await loadNotebook(m.id); if (nb) await exportJson(nb); } },
-      { label: t('exportPdf'), onClick: async () => { const nb = await loadNotebook(m.id); if (nb) await exportPdf(nb); } },
+      { label: t('exportJson'), onClick: async () => { const nb = await loadNotebook(m.id); if (nb) await exportNow(nb, 'json'); } },
+      { label: t('exportPdf'), onClick: async () => { const nb = await loadNotebook(m.id); if (nb) await exportNow(nb, 'pdf'); } },
       { sep: true, label: t('delete'), danger: true, onClick: async () => {
         if (await confirmDialog(t('deleteNoteQ'), t('deleteNoteBody'), t('delete'), true)) { await deleteNotebook(m.id); forgetPage(m.id); void renderLibrary(); }
       } },
     ];
   }
 
-  function openNewNote(): void {
-    let template: Template = 'lined';
-    let color = COVER_COLORS[0];
-    modal((close) => {
-      const title = h('input', { class: 'sn-input', type: 'text', value: t('untitled'), maxLength: 120, 'aria-label': t('noteTitle') });
-      const choices = h('div', { class: 'sn-choices', role: 'radiogroup', 'aria-label': t('template') });
-      const covers = h('div', { class: 'sn-covers', role: 'radiogroup', 'aria-label': t('cover') });
-      const paint = () => {
-        choices.replaceChildren(...TEMPLATES.map((tp) => {
-          const cv = h('canvas', { width: 128, height: 181 });
-          const c = cv.getContext('2d')!; c.scale(128 / PAGE_W, 128 / PAGE_W); drawTemplate(c, tp);
-          return h('button', { class: 'sn-choice' + (tp === template ? ' on' : ''), type: 'button', role: 'radio', 'aria-checked': tp === template, on: { click: () => { template = tp; paint(); } } }, cv, h('span', {}, t(`tpl_${tp}` as keyof Dict)));
-        }));
-        covers.replaceChildren(...COVER_COLORS.map((c) => h('button', { class: c === color ? 'on' : '', type: 'button', role: 'radio', 'aria-checked': c === color, 'aria-label': c, style: `background:${c}`, on: { click: () => { color = c; paint(); } } })));
-      };
-      paint();
-      const go = async () => {
-        const nb = newNotebook(title.value.trim() || t('untitled'), template, color);
-        close();
-        await saveNotebook(nb, makeThumb(nb));
-        await openNotebook(nb.id);
-      };
-      title.addEventListener('keydown', (e) => { if (e.key === 'Enter') void go(); });
-      return [
-        h('div', { class: 'sn-modal-body' }, h('h2', {}, t('newNote')), title,
-          h('div', { class: 'sn-label' }, t('template')), choices,
-          h('div', { class: 'sn-label' }, t('cover')), covers),
-        h('div', { class: 'sn-actions' },
-          h('button', { class: 'sn-btn ghost', type: 'button', on: { click: close } }, t('cancel')),
-          h('button', { class: 'sn-btn primary', type: 'button', on: { click: () => void go() } }, t('create'))),
-      ];
-    }, { wide: true, label: t('newNote') });
-  }
-
-  async function importNote(): Promise<void> {
+  async function importFile(accept: string, photo = false): Promise<void> {
     // iOS greys out file types it doesn't know, so let everything through there and look at the content.
-    const f = await pickFile(isNative() ? '' : '.hwp,.hwpx,.sketchnote,.json,application/json');
+    const f = await pickFile(isNative() && !photo ? '' : accept);
     if (!f) return;
+    if (photo) { await importPhoto(f); return; }
     const bytes = new Uint8Array(await f.arrayBuffer());
     const kind = detectImport(bytes);
     if (kind === 'hwp') { await importHwp(f.name, bytes); return; }
     const nb = kind === 'note' ? notebookFromJson(new TextDecoder().decode(bytes)) : null;
     if (!nb) { toast(t('importFailed')); return; }
-    await ensureImages(nb.pages[0]);
     nb.id = uid();
     nb.updatedAt = Date.now();
-    await saveNotebook(nb, makeThumb(nb));
-    toast(t('imported'));
-    void renderLibrary();
+    await openImported(nb, 'imported');
+  }
+
+  /** Saves a freshly imported note and opens it. */
+  async function openImported(nb: Notebook, message: keyof Dict): Promise<boolean> {
+    await ensureImages(nb.pages[0]);
+    try { await saveNotebook(nb, makeThumb(nb)); } catch { toast(t('saveFailed')); return false; }
+    await openNotebook(nb.id);
+    toast(t(message));
+    return true;
+  }
+
+  async function importPhoto(f: File): Promise<void> {
+    let src: string;
+    try { src = await photoPage(await readImage(f, 2320)); } catch { toast(t('imageFailed')); return; }
+    const nb = newNotebook(titleFromFile(f.name) || t('untitled'), 'blank');
+    nb.pages[0].bg = { id: uid(), src };
+    await openImported(nb, 'photoDone');
   }
 
   /** Opens the document, asking for its password as often as needed. Null when the user gives up. */
@@ -230,7 +156,7 @@ export function mountSketchNote(host: HTMLElement): void {
       if (count > HWP_MAX_PAGES) {
         const vars = { m: count, max: HWP_MAX_PAGES };
         for (;;) {
-          const answer = await promptDialog(t('hwpRange'), `1-${HWP_MAX_PAGES}`, t('import'), { body: t('hwpRangeBody', vars) });
+          const answer = await promptDialog(t('hwpRange'), `1-${HWP_MAX_PAGES}`, t('cat_import'), { body: t('hwpRangeBody', vars) });
           if (answer === null) return;
           const picked = parsePageRange(answer, count, HWP_MAX_PAGES);
           if (picked) { range = picked; break; }
@@ -249,11 +175,7 @@ export function mountSketchNote(host: HTMLElement): void {
         nb.pages.push({ ...newPage('blank'), bg: { id: uid(), src: await renderHwpPage(doc, range.from - 1 + i) } });
       }
       if (!label.isConnected) return;
-      await ensureImages(nb.pages[0]);
-      try { await saveNotebook(nb, makeThumb(nb)); } catch { toast(t('saveFailed')); return; }
-      closeProgress();
-      await openNotebook(nb.id);
-      toast(t('hwpDone'));
+      await openImported(nb, 'hwpDone');
     } catch (e) {
       console.warn('HWP import failed', e);
       toast(t(e instanceof HwpEngineError ? 'hwpEngineFailed' : 'importFailed'));
@@ -321,6 +243,7 @@ export function mountSketchNote(host: HTMLElement): void {
     if (editor) { editor.closeText(true); await flushSave(); editor?.destroy(); editor = null; }
     openId = id;
     dirty = false;
+    home.closeTool(); // coming back from the editor lands on the tab, with this note first in the list
     libScreen.hidden = true;
     edScreen.hidden = false;
     buildEditor(nb);
@@ -467,10 +390,10 @@ export function mountSketchNote(host: HTMLElement): void {
           if (nb.pages.length <= 1) { toast(t('lastPage')); return; }
           if (await confirmDialog(t('deletePageQ'), t('deleteNoteBody'), t('delete'), true)) ed.deletePage();
         } },
-        { sep: true, label: t('exportPng'), icon: icons.download, onClick: () => void exportPng(ed) },
-        { label: t('exportPdf'), icon: icons.download, onClick: () => void exportPdf(nb) },
-        { label: t('exportSvg'), icon: icons.download, onClick: () => void exportSvg(ed) },
-        { label: t('exportJson'), icon: icons.download, onClick: () => void exportJson(nb) },
+        { sep: true, label: t('exportPng'), icon: icons.download, onClick: () => void exportNow(nb, 'png', ed.pageIndex) },
+        { label: t('exportPdf'), icon: icons.download, onClick: () => void exportNow(nb, 'pdf') },
+        { label: t('exportSvg'), icon: icons.download, onClick: () => void exportNow(nb, 'svg', ed.pageIndex) },
+        { label: t('exportJson'), icon: icons.download, onClick: () => void exportNow(nb, 'json') },
       ];
     }
 
@@ -492,16 +415,15 @@ export function mountSketchNote(host: HTMLElement): void {
     const r = await saveFile(name, blob);
     if (r !== 'cancelled') toast(t('exported'));
   }
-  async function exportPng(ed: Editor): Promise<void> {
-    toast(t('rendering'));
-    await ensureImages(ed.page);
-    await done(`${safeFileName(ed.nb.title)}-${ed.pageIndex + 1}.png`, await toBlob(renderPageToCanvas(ed.page, 1640), 'image/png'));
-  }
-  async function exportSvg(ed: Editor): Promise<void> {
-    await done(`${safeFileName(ed.nb.title)}-${ed.pageIndex + 1}.svg`, new Blob([pageToSvg(ed.page)], { type: 'image/svg+xml' }));
-  }
-  async function exportPdf(nb: Notebook): Promise<void> {
-    toast(t('rendering'));
+  async function makeExport(nb: Notebook, kind: ExportKind, index: number): Promise<ExportResult> {
+    const base = safeFileName(nb.title);
+    const page = nb.pages[index] ?? nb.pages[0];
+    if (kind === 'json') return { name: `${base}.sketchnote`, blob: new Blob([notebookToJson(nb)], { type: 'application/json' }) };
+    if (kind === 'svg') return { name: `${base}-${index + 1}.svg`, blob: new Blob([pageToSvg(page)], { type: 'image/svg+xml' }) };
+    if (kind === 'png') {
+      await ensureImages(page);
+      return { name: `${base}-${index + 1}.png`, blob: await toBlob(renderPageToCanvas(page, 1640), 'image/png') };
+    }
     const pages = [];
     for (const p of nb.pages) {
       await ensureImages(p);
@@ -509,10 +431,12 @@ export function mountSketchNote(host: HTMLElement): void {
       pages.push({ jpeg: new Uint8Array(await (await toBlob(c, 'image/jpeg', 0.9)).arrayBuffer()), pxW: c.width, pxH: c.height });
       c.width = c.height = 0; // iOS keeps canvas memory until it is resized; long documents would run out
     }
-    await done(`${safeFileName(nb.title)}.pdf`, new Blob([buildPdf(pages) as BlobPart], { type: 'application/pdf' }));
+    return { name: `${base}.pdf`, blob: new Blob([buildPdf(pages) as BlobPart], { type: 'application/pdf' }) };
   }
-  async function exportJson(nb: Notebook): Promise<void> {
-    await done(`${safeFileName(nb.title)}.sketchnote`, new Blob([notebookToJson(nb)], { type: 'application/json' }));
+  async function exportNow(nb: Notebook, kind: ExportKind, index = 0): Promise<void> {
+    toast(t('rendering'));
+    try { const r = await makeExport(nb, kind, index); await done(r.name, r.blob); }
+    catch (e) { console.warn('export failed', e); toast(t('exportFailed')); }
   }
 
   // ---------------------------------------------------------------- boot

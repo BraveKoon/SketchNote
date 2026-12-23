@@ -217,3 +217,20 @@ export function ensureImages(page: Page): Promise<void> {
   });
   return Promise.all(loads).then(() => undefined);
 }
+
+/** A photo centred on white note paper, as a page background to write on. */
+export async function photoPage(photo: { src: string; w: number; h: number }): Promise<string> {
+  const img = new Image();
+  img.src = photo.src;
+  await img.decode();
+  const c = document.createElement('canvas');
+  c.width = PAGE_W * 2; c.height = PAGE_H * 2;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = PAPER;
+  ctx.fillRect(0, 0, c.width, c.height);
+  const k = Math.min(c.width / photo.w, c.height / photo.h);
+  ctx.drawImage(img, (c.width - photo.w * k) / 2, (c.height - photo.h * k) / 2, photo.w * k, photo.h * k);
+  const src = c.toDataURL('image/jpeg', 0.88);
+  c.width = 0;
+  return src;
+}

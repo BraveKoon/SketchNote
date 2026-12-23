@@ -150,13 +150,18 @@ export function createHome(root: HTMLElement, act: HomeActions): { render(): Pro
       covers.replaceChildren(...COVER_COLORS.map((c) => h('button', { class: c === color ? 'on' : '', type: 'button', role: 'radio', 'aria-checked': c === color, 'aria-label': c, style: `background:${c}`, on: { click: () => { color = c; update(); } } })));
     };
     update();
-    const start = () => void act.createNote(title.value.trim() || t('untitled'), template, color);
+    const create = h('button', { class: 'sn-btn primary big sn-run', type: 'button', on: { click: () => start() } }, t('create'));
+    function start(): void {
+      if (create.disabled) return; // a double tap must not make two notes
+      create.disabled = true;
+      act.createNote(title.value.trim() || t('untitled'), template, color).catch(() => { create.disabled = false; toast(t('saveFailed')); });
+    }
     title.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) start(); });
     return [
       h('div', { class: 'sn-label' }, t('noteTitle')), title,
       h('div', { class: 'sn-label' }, t('template')), choices,
       h('div', { class: 'sn-label' }, t('cover')), covers,
-      h('button', { class: 'sn-btn primary big sn-run', type: 'button', on: { click: start } }, t('create')),
+      create,
     ];
   }
 

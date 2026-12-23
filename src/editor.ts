@@ -249,6 +249,7 @@ export class Editor {
   duplicatePage(): void {
     this.checkpoint();
     const copy: Page = { id: uid(), template: this.page.template, items: this.page.items.map((it) => ({ ...it, id: uid() }) as Item) };
+    if (this.page.bg) copy.bg = this.page.bg;
     this.nb.pages.splice(this.pageIndex + 1, 0, copy);
     this.host.changed();
     this.goto(this.pageIndex + 1);

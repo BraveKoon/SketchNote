@@ -14,7 +14,9 @@ export interface TextItem { t: 'text'; id: string; x: number; y: number; text: s
 export interface ImageItem { t: 'image'; id: string; x: number; y: number; w: number; h: number; src: string }
 export type Item = Stroke | ShapeItem | TextItem | ImageItem;
 
-export interface Page { id: string; template: Template; items: Item[] }
+/** A locked full-page picture under the ink (an imported document page). Never edited, so it is stored once by id. */
+export interface PageBg { id: string; src: string }
+export interface Page { id: string; template: Template; items: Item[]; bg?: PageBg }
 export interface Notebook {
   v: 1;
   id: string;
@@ -73,11 +75,14 @@ export function parseNotebook(raw: unknown): Notebook | null {
         if (x !== null && y !== null && typeof i.text === 'string') items.push({ t: 'text', id, x, y, text: i.text.slice(0, 5000), size: clamp(num(i.size) ?? 24, 6, 300), color: safeColor(i.color) });
       } else if (i.t === 'image') {
         const [x, y, w, h] = [num(i.x), num(i.y), num(i.w), num(i.h)];
-        if (x !== null && y !== null && w !== null && h !== null && w > 0 && h > 0 && typeof i.src === 'string' && /^data:image\/(png|jpeg|webp|gif);base64,/.test(i.src)) items.push({ t: 'image', id, x, y, w, h, src: i.src });
+        if (x !== null && y !== null && w !== null && h !== null && w > 0 && h > 0 && isImageData(i.src)) items.push({ t: 'image', id, x, y, w, h, src: i.src });
       }
     }
     const template = TEMPLATES.find((t) => t === pp.template) ?? 'blank';
-    pages.push({ id: str(pp.id) ?? uid(), template, items });
+    const page: Page = { id: str(pp.id) ?? uid(), template, items };
+    const bg = pp.bg as Record<string, unknown> | undefined;
+    if (bg && typeof bg === 'object' && isImageData(bg.src)) page.bg = { id: str(bg.id) ?? uid(), src: bg.src };
+    pages.push(page);
   }
   const now = Date.now();
   return {
@@ -91,6 +96,9 @@ export function parseNotebook(raw: unknown): Notebook | null {
   };
 }
 
+function isImageData(s: unknown): s is string {
+  return typeof s === 'string' && /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(s);
+}
 function safeColor(c: unknown, fallback = '#1f1b16'): string {
   return typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c) ? c : fallback;
 }

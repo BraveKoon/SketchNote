@@ -1,11 +1,14 @@
-import { COVER_COLORS, PAGE_W, newNotebook, uid, type Notebook, type ShapeKind, type Template } from './model';
+import { COVER_COLORS, PAGE_W, newNotebook, newPage, uid, type Notebook, type ShapeKind, type Template } from './model';
 import { Editor, DEFAULT_STYLES, type Tool } from './editor';
 import { deleteNotebook, listMeta, loadNotebook, requestPersistence, saveNotebook, type NotebookMeta } from './store';
 import { loadSettings, saveSettings, type FingerMode, type Settings } from './settings';
-import { formatDate, setLang, t, type Dict } from './i18n';
+import { formatAgo, formatDate, setLang, t, type Dict } from './i18n';
 import { buildPdf, notebookFromJson, notebookToJson, pageToSvg, safeFileName } from './export';
-import { drawTemplate, ensureImages, renderPageToCanvas } from './render';
-import { pickFile, readImage, saveFile } from './platform';
+import { drawTemplate, ensureImages, imagesReady, renderPageToCanvas } from './render';
+import { detectImport, parsePageRange, titleFromFile } from './filetype';
+import { HwpEngineError, HwpPasswordError, openHwp, renderHwpPage, type HwpDocument } from './hwp';
+import { forgetPage, lastPageIndex, recentNotes, rememberPage, resumeIndex } from './recent';
+import { isNative, pickFile, readImage, saveFile } from './platform';
 import { closeMenus, confirmDialog, h, icons, menu, modal, promptDialog, toast, type MenuItem } from './ui/dom';
 
 
@@ -25,6 +28,7 @@ const TOOLS: { id: Tool | 'image'; icon: string; label: keyof Dict }[] = [
 const SIZE_RANGE: Record<Tool, [number, number]> = {
   pen: [1, 14], pencil: [1, 10], marker: [2, 24], highlighter: [4, 24], eraser: [8, 60], lasso: [1, 14], shape: [1, 14], text: [12, 72],
 };
+const HWP_MAX_PAGES = 200; // per import; more would strain memory on phones and tablets
 const SHAPES: ShapeKind[] = ['line', 'arrow', 'rect', 'ellipse'];
 
 export function mountSketchNote(host: HTMLElement): void {
@@ -39,6 +43,7 @@ export function mountSketchNote(host: HTMLElement): void {
   let openId: string | null = null;
   let query = '';
   let saveTimer = 0;
+  let dirty = false; // unsaved edits; just looking at a note must not move it to the top of the recent list
   let saving: Promise<void> = Promise.resolve();
 
   const patchSettings = (p: Partial<Settings>) => { settings = { ...settings, ...p }; saveSettings(settings); };
@@ -60,16 +65,40 @@ export function mountSketchNote(host: HTMLElement): void {
       h('button', { class: 'sn-icon-btn', type: 'button', 'aria-label': t('settings'), title: t('settings'), html: icons.gear, on: { click: openSettings } }));
     const tools = h('div', { class: 'sn-lib-tools' },
       h('label', { class: 'sn-search' }, h('span', { html: icons.search }), search),
-      h('button', { class: 'sn-btn ghost', type: 'button', on: { click: () => void importNote() } }, h('span', { html: icons.upload }), t('import')),
+      h('button', { class: 'sn-btn ghost', type: 'button', title: t('importHint'), on: { click: () => void importNote() } }, h('span', { html: icons.upload }), t('import')),
       h('button', { class: 'sn-btn primary', type: 'button', on: { click: openNewNote } }, h('span', { html: icons.plus }), t('newNote')));
+    const recent = h('div', { class: 'sn-recent-wrap' });
+    const allTitle = h('h2', { class: 'sn-section' }, t('allNotes'));
     const grid = h('div', { class: 'sn-grid', role: 'list' });
-    libScreen.replaceChildren(head, tools, grid);
+    const at = libScreen.querySelector('.sn-lib-scroll')?.scrollTop ?? 0;
+    const scroll = h('div', { class: 'sn-lib-scroll' }, recent, allTitle, grid);
+    libScreen.replaceChildren(head, tools, scroll);
+
+    function renderRecent() {
+      const show = !query.trim() && metas.length > 0;
+      recent.hidden = allTitle.hidden = !show;
+      if (!show) return;
+      recent.replaceChildren(
+        h('h2', { class: 'sn-section' }, t('continueTitle')),
+        h('div', { class: 'sn-recent', role: 'list' }, recentNotes(metas).map(recentCard)));
+    }
 
     async function renderGrid() {
+      renderRecent();
       const list = (await listMeta()).filter((m) => !query.trim() || m.title.toLowerCase().includes(query.trim().toLowerCase()));
       grid.replaceChildren(...(list.length ? list.map(card) : [empty(metas.length === 0)]));
     }
+    renderRecent();
     grid.replaceChildren(...(shown.length ? shown.map(card) : [empty(metas.length === 0)]));
+    scroll.scrollTop = at;
+  }
+
+  function recentCard(m: NotebookMeta): HTMLElement {
+    const where = `${t('pageAt', { n: lastPageIndex(m.id, m.pageCount) + 1, m: m.pageCount })} · ${formatAgo(m.updatedAt)}`;
+    return h('div', { class: 'sn-recent-item', role: 'listitem' },
+      h('button', { class: 'sn-recent-card', type: 'button', 'aria-label': `${t('continueTitle')}: ${m.title}, ${where}`, on: { click: () => void openNotebook(m.id) } },
+        h('span', { class: 'sn-recent-thumb', style: `--nb:${m.color}` }, m.thumb ? h('img', { src: m.thumb, alt: '', draggable: false }) : null),
+        h('span', { class: 'sn-recent-text' }, h('span', { class: 'ttl' }, m.title), h('span', { class: 'sub' }, where))));
   }
 
   function empty(firstRun: boolean): HTMLElement {
@@ -110,7 +139,7 @@ export function mountSketchNote(host: HTMLElement): void {
       { label: t('exportJson'), onClick: async () => { const nb = await loadNotebook(m.id); if (nb) await exportJson(nb); } },
       { label: t('exportPdf'), onClick: async () => { const nb = await loadNotebook(m.id); if (nb) await exportPdf(nb); } },
       { sep: true, label: t('delete'), danger: true, onClick: async () => {
-        if (await confirmDialog(t('deleteNoteQ'), t('deleteNoteBody'), t('delete'), true)) { await deleteNotebook(m.id); void renderLibrary(); }
+        if (await confirmDialog(t('deleteNoteQ'), t('deleteNoteBody'), t('delete'), true)) { await deleteNotebook(m.id); forgetPage(m.id); void renderLibrary(); }
       } },
     ];
   }
@@ -134,7 +163,7 @@ export function mountSketchNote(host: HTMLElement): void {
       const go = async () => {
         const nb = newNotebook(title.value.trim() || t('untitled'), template, color);
         close();
-        await saveNotebook(nb);
+        await saveNotebook(nb, makeThumb(nb));
         await openNotebook(nb.id);
       };
       title.addEventListener('keydown', (e) => { if (e.key === 'Enter') void go(); });
@@ -150,15 +179,88 @@ export function mountSketchNote(host: HTMLElement): void {
   }
 
   async function importNote(): Promise<void> {
-    const f = await pickFile('.sketchnote,.json,application/json');
+    // iOS greys out file types it doesn't know, so let everything through there and look at the content.
+    const f = await pickFile(isNative() ? '' : '.hwp,.hwpx,.sketchnote,.json,application/json');
     if (!f) return;
-    const nb = notebookFromJson(await f.text());
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    const kind = detectImport(bytes);
+    if (kind === 'hwp') { await importHwp(f.name, bytes); return; }
+    const nb = kind === 'note' ? notebookFromJson(new TextDecoder().decode(bytes)) : null;
     if (!nb) { toast(t('importFailed')); return; }
+    await ensureImages(nb.pages[0]);
     nb.id = uid();
     nb.updatedAt = Date.now();
     await saveNotebook(nb, makeThumb(nb));
     toast(t('imported'));
     void renderLibrary();
+  }
+
+  /** Opens the document, asking for its password as often as needed. Null when the user gives up. */
+  async function openLocked(bytes: Uint8Array): Promise<HwpDocument | null> {
+    let password: string | undefined;
+    for (;;) {
+      try { return await openHwp(bytes, password); }
+      catch (e) {
+        if (!(e instanceof HwpPasswordError)) throw e;
+        const answer = await promptDialog(t('hwpPassword'), '', t('open'), { body: t(e.wrong ? 'hwpPasswordWrong' : 'hwpPasswordBody'), password: true });
+        if (answer === null) return null;
+        password = answer;
+      }
+    }
+  }
+
+  async function importHwp(fileName: string, bytes: Uint8Array): Promise<void> {
+    let doc: HwpDocument | null = null;
+    let closeProgress: () => void = () => undefined;
+    try {
+      // Up first and only closed by its button: loading the engine takes a moment and nothing else may start meanwhile.
+      const label = h('p', { class: 'muted', 'aria-live': 'polite' }, t('hwpLoading'));
+      const bar = h('progress', { class: 'sn-progress', max: 1 }); // no value = indeterminate
+      modal((close) => {
+        closeProgress = close;
+        return [h('div', { class: 'sn-modal-body' }, h('h2', {}, t('hwpOpening')), label, bar),
+          h('div', { class: 'sn-actions' }, h('button', { class: 'sn-btn ghost', type: 'button', on: { click: close } }, t('cancel')))];
+      }, { label: t('hwpOpening'), sticky: true });
+      await new Promise((r) => setTimeout(r, 50)); // let the message appear before the engine takes the main thread
+      doc = await openLocked(bytes);
+      if (!doc || !label.isConnected) return;
+      const count = doc.pageCount();
+      if (count < 1) throw new Error('empty document');
+      let range = { from: 1, to: count };
+      if (count > HWP_MAX_PAGES) {
+        const vars = { m: count, max: HWP_MAX_PAGES };
+        for (;;) {
+          const answer = await promptDialog(t('hwpRange'), `1-${HWP_MAX_PAGES}`, t('import'), { body: t('hwpRangeBody', vars) });
+          if (answer === null) return;
+          const picked = parsePageRange(answer, count, HWP_MAX_PAGES);
+          if (picked) { range = picked; break; }
+          toast(t('hwpRangeBad', vars));
+        }
+      }
+      const total = range.to - range.from + 1;
+      bar.max = total;
+      const nb = newNotebook(titleFromFile(fileName) || t('untitled'), 'blank');
+      nb.pages = [];
+      for (let i = 0; i < total; i++) {
+        label.textContent = t('hwpProgress', { n: i + 1, m: total });
+        bar.value = i;
+        await new Promise((r) => setTimeout(r)); // repaint and let Cancel through
+        if (!label.isConnected) return; // dialog dismissed = cancelled
+        nb.pages.push({ ...newPage('blank'), bg: { id: uid(), src: await renderHwpPage(doc, range.from - 1 + i) } });
+      }
+      if (!label.isConnected) return;
+      await ensureImages(nb.pages[0]);
+      try { await saveNotebook(nb, makeThumb(nb)); } catch { toast(t('saveFailed')); return; }
+      closeProgress();
+      await openNotebook(nb.id);
+      toast(t('hwpDone'));
+    } catch (e) {
+      console.warn('HWP import failed', e);
+      toast(t(e instanceof HwpEngineError ? 'hwpEngineFailed' : 'importFailed'));
+    } finally {
+      closeProgress();
+      doc?.free();
+    }
   }
 
   // ---------------------------------------------------------------- settings
@@ -177,7 +279,8 @@ export function mountSketchNote(host: HTMLElement): void {
           h('div', { class: 'sn-label' }, t('finger')),
           seg(settings.fingerMode, [['auto', t('finger_auto')], ['draw', t('finger_draw')], ['pan', t('finger_pan')]], (v) => { patchSettings({ fingerMode: v as FingerMode }); paint(); }),
           h('div', { class: 'sn-row' }, h('div', {}, h('div', { style: 'font-weight:700' }, t('holdShape')), h('div', { class: 'muted', style: 'font-size:13px' }, t('holdShapeHint'))), sw),
-          h('div', { class: 'muted', style: 'font-size:12.5px' }, `${t('version')} ${__APP_VERSION__}`));
+          h('div', { class: 'muted', style: 'font-size:12.5px' }, `${t('version')} ${__APP_VERSION__}`),
+          h('div', { class: 'muted', style: 'font-size:11.5px' }, t('hwpCredit')));
       };
       paint();
       return [body, h('div', { class: 'sn-actions' }, h('button', { class: 'sn-btn primary', type: 'button', on: { click: close } }, t('close')))];
@@ -189,20 +292,23 @@ export function mountSketchNote(host: HTMLElement): void {
   app.append(edScreen);
 
   function makeThumb(nb: Notebook): string | undefined {
+    if (!imagesReady(nb.pages[0])) return undefined; // not decoded yet: the store keeps the previous thumbnail
     try { return renderPageToCanvas(nb.pages[0], 240).toDataURL('image/jpeg', 0.72); } catch { return undefined; }
   }
 
   function scheduleSave(): void {
+    dirty = true;
     clearTimeout(saveTimer);
     saveTimer = window.setTimeout(() => { void flushSave(); }, 700);
   }
   function flushSave(): Promise<void> {
     clearTimeout(saveTimer);
     const ed = editor;
-    if (!ed) return saving;
+    if (!ed || !dirty) return saving;
+    dirty = false;
     ed.nb.updatedAt = Date.now();
     const nb = ed.nb;
-    saving = saving.then(() => saveNotebook(nb, makeThumb(nb))).catch(() => toast(t('saveFailed')));
+    saving = saving.then(() => saveNotebook(nb, makeThumb(nb))).catch(() => { dirty = true; toast(t('saveFailed')); });
     return saving;
   }
   const onHide = () => { if (document.visibilityState === 'hidden') void flushSave(); };
@@ -212,7 +318,9 @@ export function mountSketchNote(host: HTMLElement): void {
   async function openNotebook(id: string): Promise<void> {
     const nb = await loadNotebook(id);
     if (!nb) { void renderLibrary(); return; }
+    if (editor) { editor.closeText(true); await flushSave(); editor?.destroy(); editor = null; }
     openId = id;
+    dirty = false;
     libScreen.hidden = true;
     edScreen.hidden = false;
     buildEditor(nb);
@@ -220,6 +328,7 @@ export function mountSketchNote(host: HTMLElement): void {
 
   async function closeEditor(): Promise<void> {
     closeMenus();
+    editor?.closeText(true); // text still being typed is an edit too
     await flushSave();
     editor?.destroy();
     editor = null; openId = null;
@@ -337,6 +446,7 @@ export function mountSketchNote(host: HTMLElement): void {
       redoBtn.toggleAttribute('disabled', !ed.canRedo);
       prevBtn.toggleAttribute('disabled', ed.pageIndex === 0);
       nextBtn.toggleAttribute('disabled', ed.pageIndex >= nb.pages.length - 1);
+      rememberPage(nb.id, ed.page.id, ed.pageIndex);
       pageLabel.textContent = `${ed.pageIndex + 1} / ${nb.pages.length}`;
       zoomPct.textContent = ed.zoomPercent + '%';
       for (const [id, b] of toolBtns) { b.classList.toggle('on', id === ed.tool); b.setAttribute('aria-pressed', String(id === ed.tool)); if (id === ed.tool) b.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); }
@@ -349,7 +459,7 @@ export function mountSketchNote(host: HTMLElement): void {
           const name = await promptDialog(t('rename'), nb.title, t('ok'));
           if (name) { nb.title = name; titleInput.value = name; scheduleSave(); }
         } },
-        { label: t('pageTemplate'), onClick: () => menu(moreBtn, TEMPLATES.map((tp) => ({ label: t(`tpl_${tp}` as keyof Dict), checked: ed.page.template === tp, onClick: () => { ed.setTemplate(tp); refresh(); } }))) },
+        ...(ed.page.bg ? [] : [{ label: t('pageTemplate'), onClick: () => menu(moreBtn, TEMPLATES.map((tp) => ({ label: t(`tpl_${tp}` as keyof Dict), checked: ed.page.template === tp, onClick: () => { ed.setTemplate(tp); refresh(); } }))) }]),
         { label: t('duplicatePage'), icon: icons.copy, onClick: () => ed.duplicatePage() },
         { label: t('fitView'), icon: icons.fit, onClick: () => ed.fit() },
         { label: t('clearPage'), onClick: async () => { if (await confirmDialog(t('clearPageQ'), t('clearPageBody'), t('clearPage'), true)) ed.clearPage(); } },
@@ -370,6 +480,7 @@ export function mountSketchNote(host: HTMLElement): void {
       try { const im = await readImage(f); ed.insertImage(im.src, im.w, im.h); } catch { toast(t('imageFailed')); }
     }
 
+    ed.goto(resumeIndex(nb.id, nb.pages)); // back to where the user left off
     ed.ready = true;
     ed.setTool('pen');
     refresh();
@@ -396,6 +507,7 @@ export function mountSketchNote(host: HTMLElement): void {
       await ensureImages(p);
       const c = renderPageToCanvas(p, 1240);
       pages.push({ jpeg: new Uint8Array(await (await toBlob(c, 'image/jpeg', 0.9)).arrayBuffer()), pxW: c.width, pxH: c.height });
+      c.width = c.height = 0; // iOS keeps canvas memory until it is resized; long documents would run out
     }
     await done(`${safeFileName(nb.title)}.pdf`, new Blob([buildPdf(pages) as BlobPart], { type: 'application/pdf' }));
   }
@@ -406,7 +518,7 @@ export function mountSketchNote(host: HTMLElement): void {
   // ---------------------------------------------------------------- boot
   async function rebuild(): Promise<void> {
     const id = openId;
-    if (id) { await flushSave(); editor?.destroy(); editor = null; }
+    if (id) { editor?.closeText(true); await flushSave(); editor?.destroy(); editor = null; }
     await renderLibrary();
     if (id) await openNotebook(id);
   }

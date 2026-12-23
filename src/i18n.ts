@@ -73,7 +73,7 @@ const ko = {
   holdShape: '꾹 눌러 도형 맞추기',
   holdShapeHint: '선·원·사각형을 그린 뒤 펜을 멈추면 반듯하게 다듬어 줘요',
   freeTitle: '모든 기능 무료',
-  freeBody: '무제한 노트와 페이지 · 모든 펜과 색 · 올가미 · 도형 자동 맞춤 · 사진 삽입 · 5가지 종이 · PDF/PNG/SVG 내보내기 · 광고 없음, 구독 없음.',
+  freeBody: '무제한 노트와 페이지 · 모든 펜과 색 · 올가미 · 도형 자동 맞춤 · 사진 삽입 · 한글(HWP·HWPX) 문서 위에 필기 · 5가지 종이 · PDF/PNG/SVG 내보내기 · 광고 없음, 구독 없음.',
   version: '버전',
   close: '닫기',
   saved: '저장됨',
@@ -91,6 +91,26 @@ const ko = {
   copySuffix: ' 복사본',
   today: '오늘',
   rendering: '만드는 중…',
+  continueTitle: '이어서 하기',
+  allNotes: '모든 노트',
+  pageAt: '{n}/{m}쪽',
+  justNow: '방금 전',
+  minAgo: '{n}분 전',
+  hourAgo: '{n}시간 전',
+  yesterday: '어제',
+  importHint: '한글(HWP·HWPX) 문서나 노트 파일(.sketchnote)을 가져와요',
+  hwpOpening: '한글 문서를 여는 중…',
+  hwpLoading: '잠시만 기다려 주세요',
+  hwpProgress: '{n}/{m}쪽 가져오는 중',
+  hwpDone: '한글 문서를 가져왔어요. 바로 위에 써 보세요',
+  hwpEngineFailed: '한글 문서 기능을 시작하지 못했어요. iPhone·iPad는 iOS 16 이상이 필요해요',
+  hwpPassword: '문서 암호',
+  hwpPasswordBody: '암호가 걸린 문서예요. 암호는 저장하지 않아요.',
+  hwpPasswordWrong: '암호가 맞지 않아요. 다시 입력해 주세요.',
+  hwpRange: '가져올 쪽 고르기',
+  hwpRangeBody: '이 문서는 {m}쪽이에요. 한 번에 {max}쪽까지 가져올 수 있어요. (예: 1-50)',
+  hwpRangeBad: '1~{m} 사이에서 {max}쪽 이하로 적어 주세요',
+  hwpCredit: '한글 문서 표시: rhwp (MIT). 한글과컴퓨터의 한글 문서 파일(.hwp) 공개 문서를 참고하여 개발되었습니다.',
 };
 export type Dict = typeof ko;
 
@@ -167,7 +187,7 @@ const en: Dict = {
   holdShape: 'Hold to snap shapes',
   holdShapeHint: 'Draw a line, circle or box and pause — it straightens itself',
   freeTitle: 'Every feature is free',
-  freeBody: 'Unlimited notes & pages · all pens & colors · lasso · shape snapping · photos · 5 papers · PDF/PNG/SVG export · no ads, no subscription.',
+  freeBody: 'Unlimited notes & pages · all pens & colors · lasso · shape snapping · photos · write on HWP/HWPX documents · 5 papers · PDF/PNG/SVG export · no ads, no subscription.',
   version: 'Version',
   close: 'Close',
   saved: 'Saved',
@@ -185,13 +205,46 @@ const en: Dict = {
   copySuffix: ' copy',
   today: 'Today',
   rendering: 'Preparing…',
+  continueTitle: 'Continue',
+  allNotes: 'All notes',
+  pageAt: 'Page {n}/{m}',
+  justNow: 'Just now',
+  minAgo: '{n} min ago',
+  hourAgo: '{n} hr ago',
+  yesterday: 'Yesterday',
+  importHint: 'Import a Hangul (HWP, HWPX) document or a .sketchnote file',
+  hwpOpening: 'Opening the document…',
+  hwpLoading: 'One moment, please',
+  hwpProgress: 'Importing page {n} of {m}',
+  hwpDone: 'Document imported. Write right on top of it',
+  hwpEngineFailed: 'Could not start the HWP reader. iPhone and iPad need iOS 16 or later',
+  hwpPassword: 'Document password',
+  hwpPasswordBody: 'This document is locked. The password is not stored.',
+  hwpPasswordWrong: 'That password did not work. Please try again.',
+  hwpRange: 'Choose pages',
+  hwpRangeBody: 'This document has {m} pages. You can import up to {max} at a time (e.g. 1-50).',
+  hwpRangeBad: 'Enter a range within 1–{m}, {max} pages at most',
+  hwpCredit: 'HWP rendering: rhwp (MIT). Developed with reference to the HWP file format documents published by Hancom.',
 };
 
 const dicts: Record<Lang, Dict> = { ko, en };
 let current: Lang = 'ko';
 export function setLang(l: Lang): void { current = l; document.documentElement.lang = l; }
 export function lang(): Lang { return current; }
-export function t(k: keyof Dict): string { return dicts[current][k]; }
+export function t(k: keyof Dict, vars?: Record<string, string | number>): string {
+  const s = dicts[current][k];
+  return vars ? s.replace(/\{(\w+)\}/g, (all, name) => (name in vars ? String(vars[name]) : all)) : s;
+}
+/** "방금 전", "5분 전", "3시간 전", "어제", then the date. */
+export function formatAgo(ms: number, now = Date.now()): string {
+  const min = Math.floor((now - ms) / 60_000);
+  if (min < 1) return t('justNow');
+  if (min < 60) return t('minAgo', { n: min });
+  const day = new Date(now); day.setHours(0, 0, 0, 0);
+  if (ms >= day.getTime()) return t('hourAgo', { n: Math.floor(min / 60) });
+  day.setDate(day.getDate() - 1);
+  return ms >= day.getTime() ? t('yesterday') : formatDate(ms);
+}
 export function formatDate(ms: number): string {
   const d = new Date(ms);
   const now = new Date();

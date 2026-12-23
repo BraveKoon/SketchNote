@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { forgetPage, lastPageIndex, recentNotes, rememberPage, resumeIndex } from '../src/recent';
+import { forgetPage, lastPageIndex, rememberPage, resumeIndex } from '../src/recent';
 import { formatAgo } from '../src/i18n';
 
 const data = new Map<string, string>();
@@ -28,15 +28,9 @@ describe('resuming', () => {
   });
 });
 
-describe('recent list', () => {
+describe('edit times', () => {
   const now = new Date(2026, 5, 15, 15, 0).getTime();
   const day = 864e5;
-  it('is newest first, limited to the last two weeks, and never empty when notes exist', () => {
-    const n = (d: number) => ({ updatedAt: now - d * day });
-    expect(recentNotes([n(3), n(0), n(20)], now)).toEqual([n(0), n(3)]);
-    expect(recentNotes([n(40), n(30)], now)).toEqual([n(30)]);
-    expect(recentNotes([], now)).toEqual([]);
-  });
   it('describes times the way people say them', () => {
     expect(formatAgo(now - 20_000, now)).toBe('방금 전');
     expect(formatAgo(now - 5 * 60_000, now)).toBe('5분 전');

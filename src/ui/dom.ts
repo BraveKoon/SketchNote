@@ -91,13 +91,13 @@ export function closeMenus(): void {
   document.querySelectorAll('.sn-shield').forEach((s) => s.remove());
 }
 
-export function modal(build: (close: () => void) => HTMLElement[], opts: { wide?: boolean; label?: string } = {}): void {
+export function modal(build: (close: () => void) => HTMLElement[], opts: { wide?: boolean; label?: string; sticky?: boolean } = {}): void {
   const app = document.querySelector('.sn-app') as HTMLElement;
   const prevFocus = document.activeElement as HTMLElement | null;
   const close = () => { overlay.remove(); window.removeEventListener('keydown', onKey); prevFocus?.focus?.(); };
-  const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+  const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !opts.sticky) close(); }; // sticky: only its own buttons close it
   const card = h('div', { class: 'sn-modal' + (opts.wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': opts.label ?? '' }, ...build(close));
-  const overlay = h('div', { class: 'sn-overlay', on: { pointerdown: (e) => { if (e.target === overlay) close(); } } }, card);
+  const overlay = h('div', { class: 'sn-overlay', on: { pointerdown: (e) => { if (e.target === overlay && !opts.sticky) close(); } } }, card);
   app.append(overlay);
   window.addEventListener('keydown', onKey);
   (card.querySelector('input,button.primary') as HTMLElement | null)?.focus();
@@ -123,7 +123,7 @@ export function promptDialog(title: string, value: string, okLabel: string, opts
     let answered = false;
     modal((close) => {
       const input = h('input', { class: 'sn-input', type: opts.password ? 'password' : 'text', value, maxLength: 120, autocomplete: 'off', 'aria-label': title, on: { keydown: (e) => { if ((e as KeyboardEvent).key === 'Enter') go(); } } });
-      const go = () => { answered = true; close(); resolve(input.value.trim() || value); };
+      const go = () => { answered = true; close(); resolve(opts.password ? input.value : input.value.trim() || value); };
       const card = h('div', { class: 'sn-modal-body' }, h('h2', {}, title), opts.body ? h('p', { class: 'muted' }, opts.body) : null, input);
       const obs = new MutationObserver(() => { if (!document.body.contains(card) && !answered) { answered = true; resolve(null); obs.disconnect(); } });
       obs.observe(document.body, { childList: true, subtree: true });

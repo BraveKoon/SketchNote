@@ -213,10 +213,17 @@ export function mountSketchNote(host: HTMLElement): void {
     let doc: HwpDocument | null = null;
     let closeProgress: () => void = () => undefined;
     try {
-      toast(t('hwpOpening'));
+      // Up first and only closed by its button: loading the engine takes a moment and nothing else may start meanwhile.
+      const label = h('p', { class: 'muted', 'aria-live': 'polite' }, t('hwpLoading'));
+      const bar = h('progress', { class: 'sn-progress', max: 1 }); // no value = indeterminate
+      modal((close) => {
+        closeProgress = close;
+        return [h('div', { class: 'sn-modal-body' }, h('h2', {}, t('hwpOpening')), label, bar),
+          h('div', { class: 'sn-actions' }, h('button', { class: 'sn-btn ghost', type: 'button', on: { click: close } }, t('cancel')))];
+      }, { label: t('hwpOpening'), sticky: true });
       await new Promise((r) => setTimeout(r, 50)); // let the message appear before the engine takes the main thread
       doc = await openLocked(bytes);
-      if (!doc) return;
+      if (!doc || !label.isConnected) return;
       const count = doc.pageCount();
       if (count < 1) throw new Error('empty document');
       let range = { from: 1, to: count };
@@ -231,14 +238,7 @@ export function mountSketchNote(host: HTMLElement): void {
         }
       }
       const total = range.to - range.from + 1;
-      const label = h('p', { class: 'muted', 'aria-live': 'polite' });
-      const bar = h('progress', { class: 'sn-progress', max: total, value: 0 });
-      modal((close) => {
-        closeProgress = close;
-        return [h('div', { class: 'sn-modal-body' }, h('h2', {}, t('hwpOpening')), label, bar),
-          h('div', { class: 'sn-actions' }, h('button', { class: 'sn-btn ghost', type: 'button', on: { click: close } }, t('cancel')))];
-      }, { label: t('hwpOpening') });
-
+      bar.max = total;
       const nb = newNotebook(titleFromFile(fileName) || t('untitled'), 'blank');
       nb.pages = [];
       for (let i = 0; i < total; i++) {
@@ -318,6 +318,7 @@ export function mountSketchNote(host: HTMLElement): void {
   async function openNotebook(id: string): Promise<void> {
     const nb = await loadNotebook(id);
     if (!nb) { void renderLibrary(); return; }
+    if (editor) { editor.closeText(true); await flushSave(); editor?.destroy(); editor = null; }
     openId = id;
     dirty = false;
     libScreen.hidden = true;
@@ -506,6 +507,7 @@ export function mountSketchNote(host: HTMLElement): void {
       await ensureImages(p);
       const c = renderPageToCanvas(p, 1240);
       pages.push({ jpeg: new Uint8Array(await (await toBlob(c, 'image/jpeg', 0.9)).arrayBuffer()), pxW: c.width, pxH: c.height });
+      c.width = c.height = 0; // iOS keeps canvas memory until it is resized; long documents would run out
     }
     await done(`${safeFileName(nb.title)}.pdf`, new Blob([buildPdf(pages) as BlobPart], { type: 'application/pdf' }));
   }

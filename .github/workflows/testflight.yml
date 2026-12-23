@@ -5,6 +5,11 @@ name: TestFlight
 
 on:
   workflow_dispatch:
+    inputs:
+      check_only:
+        description: 'Only check that the Apple secrets are set (no build, no upload)'
+        type: boolean
+        default: false
   push:
     tags: ['v*']
 
@@ -16,18 +21,10 @@ permissions:
   contents: read
 
 jobs:
-  build-and-upload:
-    # Apple only accepts uploads built with a recent Xcode. If this runner label is not
-    # available for your account, set the repository variable MAC_RUNNER (e.g. macos-15).
-    runs-on: ${{ vars.MAC_RUNNER || 'macos-26' }}
-    timeout-minutes: 60
-    env:
-      SCHEME: App
-      PROJECT: ios/App/App.xcodeproj
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+  check-secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-
       - name: Check required secrets
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -40,6 +37,20 @@ jobs:
             if [ -z "${!v}" ]; then echo "::error::GitHub secret $v is not set (see docs/TESTFLIGHT.md)"; missing=1; fi
           done
           exit $missing
+
+  build-and-upload:
+    needs: check-secrets
+    if: ${{ !inputs.check_only }}
+    # Apple only accepts uploads built with a recent Xcode. If this runner label is not
+    # available for your account, set the repository variable MAC_RUNNER (e.g. macos-15).
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-26' }}
+    timeout-minutes: 60
+    env:
+      SCHEME: App
+      PROJECT: ios/App/App.xcodeproj
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
 
       - uses: maxim-lobanov/setup-xcode@v1
         with:

@@ -13,7 +13,7 @@
     "minWidth": 360,
     "note": "Fully static, relative asset paths, no network access. Mount by serving this folder and pointing an iframe at entry."
   },
-  "storage": { "indexedDB": "sketchnote", "localStorage": ["sketchnote.settings.v1"] },
+  "storage": { "indexedDB": "sketchnote", "localStorage": ["sketchnote.settings.v1", "sketchnote.lastpage.v1"] },
   "bundleIds": { "ios": "com.notdobe.note", "desktop": "com.notdobe.note" },
   "platforms": ["ios", "windows", "macos", "web"],
   "repository": "https://github.com/BraveKoon/SketchNote"

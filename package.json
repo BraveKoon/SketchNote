@@ -25,6 +25,7 @@
     "@capacitor/filesystem": "^8.1.6",
     "@capacitor/ios": "^8.3.8",
     "@capacitor/share": "^8.0.3",
+    "@rhwp/core": "0.8.7",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
     "typescript": "^7.0.2",

@@ -118,13 +118,13 @@ export function confirmDialog(title: string, body: string, okLabel: string, dang
   });
 }
 
-export function promptDialog(title: string, value: string, okLabel: string): Promise<string | null> {
+export function promptDialog(title: string, value: string, okLabel: string, opts: { body?: string; password?: boolean } = {}): Promise<string | null> {
   return new Promise((resolve) => {
     let answered = false;
     modal((close) => {
-      const input = h('input', { class: 'sn-input', type: 'text', value, maxLength: 120, 'aria-label': title, on: { keydown: (e) => { if ((e as KeyboardEvent).key === 'Enter') go(); } } });
+      const input = h('input', { class: 'sn-input', type: opts.password ? 'password' : 'text', value, maxLength: 120, autocomplete: 'off', 'aria-label': title, on: { keydown: (e) => { if ((e as KeyboardEvent).key === 'Enter') go(); } } });
       const go = () => { answered = true; close(); resolve(input.value.trim() || value); };
-      const card = h('div', { class: 'sn-modal-body' }, h('h2', {}, title), input);
+      const card = h('div', { class: 'sn-modal-body' }, h('h2', {}, title), opts.body ? h('p', { class: 'muted' }, opts.body) : null, input);
       const obs = new MutationObserver(() => { if (!document.body.contains(card) && !answered) { answered = true; resolve(null); obs.disconnect(); } });
       obs.observe(document.body, { childList: true, subtree: true });
       setTimeout(() => input.select(), 30);

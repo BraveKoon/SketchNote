@@ -1,4 +1,4 @@
-import { PAGE_H, PAGE_W, type Item, type Page, type Stroke, type Template } from './model';
+import { PAGE_H, PAGE_W, type Item, type Page, type PageBg, type Stroke, type Template } from './model';
 import { textBox } from './geometry';
 
 export const PAPER = '#FFFFFF';
@@ -20,6 +20,25 @@ export function getImage(src: string, onLoad?: () => void): HTMLImageElement | n
     return null;
   }
   return img;
+}
+
+// Document pages are large (≈15 MB decoded) and a file can have hundreds, so only the last few stay in memory.
+const BG_KEEP = 6;
+const bgCache = new Map<string, HTMLImageElement>();
+function getBg(bg: PageBg): HTMLImageElement {
+  let img = bgCache.get(bg.id);
+  if (!img || img.src !== bg.src) { img = new Image(); img.src = bg.src; }
+  bgCache.delete(bg.id);
+  bgCache.set(bg.id, img); // most recently used goes last
+  for (const k of bgCache.keys()) { if (bgCache.size <= BG_KEEP) break; bgCache.delete(k); }
+  return img;
+}
+const isReady = (img: HTMLImageElement) => img.complete && img.naturalWidth > 0;
+
+/** True when everything on the page can be drawn right now (nothing would come out as a placeholder). */
+export function imagesReady(page: Page): boolean {
+  if (page.bg && !isReady(getBg(page.bg))) return false;
+  return page.items.every((i) => { if (i.t !== 'image') return true; const im = imageCache.get(i.src); return !!im && isReady(im); });
 }
 
 export function drawTemplate(ctx: CanvasRenderingContext2D, template: Template): void {
@@ -162,6 +181,11 @@ export function drawItem(ctx: CanvasRenderingContext2D, it: Item, onImageLoad?: 
 
 export function drawPage(ctx: CanvasRenderingContext2D, page: Page, opts: { skip?: Set<string>; onImageLoad?: () => void } = {}): void {
   drawTemplate(ctx, page.template);
+  if (page.bg) {
+    const img = getBg(page.bg);
+    if (isReady(img)) ctx.drawImage(img, 0, 0, PAGE_W, PAGE_H);
+    else if (opts.onImageLoad) img.addEventListener('load', opts.onImageLoad, { once: true });
+  }
   for (const it of page.items) if (!opts.skip?.has(it.id)) drawItem(ctx, it, opts.onImageLoad);
 }
 
@@ -181,11 +205,14 @@ export { textBox };
 
 /** Resolves once every image on the page has finished decoding (or failed), so exports aren't missing photos. */
 export function ensureImages(page: Page): Promise<void> {
-  const loads = page.items.filter((i): i is Extract<Item, { t: 'image' }> => i.t === 'image').map((i) => {
+  const imgs = page.items.filter((i): i is Extract<Item, { t: 'image' }> => i.t === 'image').map((i) => {
     let img = imageCache.get(i.src);
     if (!img) { img = new Image(); img.src = i.src; imageCache.set(i.src, img); }
-    if (img.complete) return Promise.resolve();
-    const im = img;
+    return img;
+  });
+  if (page.bg) imgs.push(getBg(page.bg));
+  const loads = imgs.map((im) => {
+    if (im.complete) return Promise.resolve();
     return new Promise<void>((res) => { im.addEventListener('load', () => res(), { once: true }); im.addEventListener('error', () => res(), { once: true }); });
   });
   return Promise.all(loads).then(() => undefined);

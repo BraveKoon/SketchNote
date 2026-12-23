@@ -81,7 +81,8 @@ function itemSvg(it: Item): string {
 }
 
 export function pageToSvg(page: Page): string {
-  const body = page.items.map(itemSvg).join('\n');
+  const bg = page.bg ? `<image x="0" y="0" width="${PAGE_W}" height="${PAGE_H}" preserveAspectRatio="none" href="${esc(page.bg.src)}"/>\n` : '';
+  const body = bg + page.items.map(itemSvg).join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE_W}" height="${PAGE_H}" viewBox="0 0 ${PAGE_W} ${PAGE_H}">\n<rect width="${PAGE_W}" height="${PAGE_H}" fill="#FFFFFF"/>\n${body}\n</svg>\n`;
 }
 
